@@ -1,11 +1,19 @@
-"""Pixel Budget Resize V3. One node, separate target dimensions and image scaling."""
+"""PxRsz: Pixel Budget Resize V3, Float Radio Switch und Auto Reset Int in einem Paket.
+
+Dateien: __init__.py (alle Python-Nodes) und web/px_rsz.js (alle Frontend-Erweiterungen).
+"""
 from fractions import Fraction
 from math import isfinite, isqrt
 
-__version__ = "3.0.0"
-__all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS"]
+__version__ = "4.0.0"
+__all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS", "WEB_DIRECTORY"]
+
+WEB_DIRECTORY = "./web"
 
 
+# ---------------------------------------------------------------------------
+# Pixel Budget Resize V3
+# ---------------------------------------------------------------------------
 def _percent(value, name, maximum):
     try:
         f = float(value)
@@ -206,29 +214,100 @@ class PixelBudgetResize:
         return result, tw, th, area, info
 
 
-# Retain the current V2 workflow ID, but register ONE implementation only.
-# No legacy alias and no separate size-check node: add-node menu has one entry.
-NODE_CLASS_MAPPINGS = {"PixelBudgetResizeV2": PixelBudgetResize}
-NODE_DISPLAY_NAME_MAPPINGS = {"PixelBudgetResizeV2": "Pixel Budget Resize V3 (Flexible)"}
+# ---------------------------------------------------------------------------
+# Float Radio Switch (Widget-Logik in web/px_rsz.js)
+# ---------------------------------------------------------------------------
+MAX_INPUTS = 20
+_DEFAULTS = [0.22, 0.44, 0.66, 0.88] + [1.0] * (MAX_INPUTS - 4)
 
 
-# --- Float Radio Switch: zweite Node im selben Paket (Resize-Code oben unveraendert) ---
-from .PxFloatRadioSwitch.float_radio_switch import (  # noqa: E402
-    NODE_CLASS_MAPPINGS as _FRS_CLASSES,
-    NODE_DISPLAY_NAME_MAPPINGS as _FRS_NAMES,
-)
+class PxFloatRadioSwitch:
+    @classmethod
+    def INPUT_TYPES(cls):
+        optional = {
+            f"value_{i + 1}": ("FLOAT", {
+                "default": _DEFAULTS[i], "min": -100000.0, "max": 100000.0,
+                "step": 0.01, "round": 0.001,
+            })
+            for i in range(MAX_INPUTS)
+        }
+        return {
+            "required": {
+                "inputs": ([str(n) for n in range(2, MAX_INPUTS + 1)], {"default": "2"}),
+                "selected": ("INT", {"default": 1, "min": 1, "max": MAX_INPUTS}),
+            },
+            "optional": optional,
+        }
 
-NODE_CLASS_MAPPINGS.update(_FRS_CLASSES)
-NODE_DISPLAY_NAME_MAPPINGS.update(_FRS_NAMES)
-WEB_DIRECTORY = "./PxFloatRadioSwitch/js"
-__all__.append("WEB_DIRECTORY")
+    RETURN_TYPES = ("FLOAT",)
+    RETURN_NAMES = ("value",)
+    FUNCTION = "select"
+    CATEGORY = "utils/float"
+    DESCRIPTION = "Waehlt per Radio-Button einen von 2-20 Float-Werten und gibt ihn aus."
+
+    def select(self, inputs="2", selected=1, **values):
+        count = max(2, min(MAX_INPUTS, int(inputs)))
+        index = max(1, min(count, int(selected)))
+        value = values.get(f"value_{index}")
+        if value is None:
+            value = _DEFAULTS[index - 1]
+        return (float(value),)
 
 
-# --- Auto Reset Int: dritte Node im selben Paket ---
-from .PxAutoResetInt.auto_reset_int import (  # noqa: E402
-    NODE_CLASS_MAPPINGS as _ARI_CLASSES,
-    NODE_DISPLAY_NAME_MAPPINGS as _ARI_NAMES,
-)
+# ---------------------------------------------------------------------------
+# Px Auto Reset Int (Reset-Logik in web/px_rsz.js)
+# ---------------------------------------------------------------------------
+_INT_MAX = 0xFFFFFFFFFFFFFFFF
 
-NODE_CLASS_MAPPINGS.update(_ARI_CLASSES)
-NODE_DISPLAY_NAME_MAPPINGS.update(_ARI_NAMES)
+
+class PxAutoResetInt:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "value": ("INT", {
+                    "default": 123, "min": 0, "max": _INT_MAX, "step": 1,
+                    "display": "number", "control_after_generate": "increment",
+                    "tooltip": "Current counter value.",
+                }),
+                "reset_value": ("INT", {
+                    "default": 123, "min": 0, "max": _INT_MAX, "step": 1,
+                    "display": "number",
+                    "tooltip": "Target value to reset to after queue is finished.",
+                }),
+                "reset_mode": (["Auto", "Manual"], {
+                    "default": "Auto",
+                    "tooltip": "Auto: reset instantly when queue empties.\nManual: wait reset_delay_seconds.",
+                }),
+                "reset_delay_seconds": ("INT", {
+                    "default": 3, "min": 1, "max": 300, "step": 1,
+                    "display": "number", "tooltip": "Only used in Manual mode.",
+                }),
+            }
+        }
+
+    RETURN_TYPES = ("INT",)
+    RETURN_NAMES = ("value",)
+    FUNCTION = "execute"
+    CATEGORY = "utils"
+    OUTPUT_NODE = False
+
+    @classmethod
+    def IS_CHANGED(cls, value, **kwargs):
+        return value
+
+    def execute(self, value, **kwargs):
+        return (value,)
+
+
+NODE_CLASS_MAPPINGS = {
+    "PixelBudgetResizeV2": PixelBudgetResize,  # V2-ID bleibt fuer bestehende Workflows
+    "PxFloatRadioSwitch": PxFloatRadioSwitch,
+    "PxAutoResetInt": PxAutoResetInt,
+}
+
+NODE_DISPLAY_NAME_MAPPINGS = {
+    "PixelBudgetResizeV2": "Pixel Budget Resize V3 (Flexible)",
+    "PxFloatRadioSwitch": "Float Radio Switch",
+    "PxAutoResetInt": "Auto Reset Int",
+}
